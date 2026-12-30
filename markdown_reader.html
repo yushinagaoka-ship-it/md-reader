@@ -1,0 +1,1456 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <!-- iPhoneのノッチ・セーフエリアに対応したレスポンシブViewport設定 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <!-- iPhoneの「ホーム画面に追加」でアプリのように表示する設定 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="MD Reader">
+    <meta id="theme-color-meta" name="theme-color" content="#ffffff">
+    <title>MD Reader — iPhone対応 Markdownビューワー</title>
+
+    <!-- Google Fonts: Inter (欧文), Noto Sans JP (ゴシック), Noto Serif JP (明朝), JetBrains Mono (コード) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Inter"', '"Noto Sans JP"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                        serif: ['"Noto Serif JP"', 'Georgia', 'serif'],
+                        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Markdownパーサー (marked.js), XSSサニタイザー (DOMPurify), シンタックスハイライト (highlight.js), アイコン (Lucide) -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+    <link id="hljs-theme-link" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="font-sans antialiased transition-colors duration-300 bg-slate-50 text-slate-900 selection:bg-blue-200 selection:text-blue-900 min-h-screen flex flex-col overflow-x-hidden">
+
+    <!-- 隠しファイル選択インプット (iPhoneの「ファイル」アプリから .md / .txt を選択可能) -->
+    <input type="file" id="file-input" accept=".md,.markdown,.txt,text/markdown,text/plain" class="hidden" multiple>
+
+    <!-- ドラッグ＆ドロップ用のオーバーレイ (PC/iPad向け) -->
+    <div id="drop-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-blue-600/20 backdrop-blur-sm border-4 border-dashed border-blue-500 m-4 rounded-3xl pointer-events-none">
+        <div class="bg-white/95 text-slate-900 px-8 py-6 rounded-2xl shadow-2xl text-center">
+            <i data-lucide="file-up" class="w-12 h-12 mx-auto mb-3 text-blue-600"></i>
+            <p class="text-lg font-bold">Markdownファイルをドロップ</p>
+            <p class="text-sm text-slate-500 mt-1">すぐに美しくプレビューします</p>
+        </div>
+    </div>
+
+    <!-- トップヘッダー (スクロール追従・グラスモーフィズム) -->
+    <header id="app-header" class="sticky top-0 z-30 backdrop-blur-xl border-b transition-colors duration-300 bg-white/85 border-slate-200/80 pt-[env(safe-area-inset-top)]">
+        <div class="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+            <!-- 左側: 現在のファイル名＆ステータス (タップでライブラリを開く) -->
+            <button id="header-doc-btn" class="flex items-center gap-2.5 min-w-0 text-left py-1.5 px-2 -ml-2 rounded-xl hover:bg-black/5 active:scale-95 transition-all">
+                <div class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <i data-lucide="book-open" class="w-4 h-4"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1">
+                        <h1 id="current-filename" class="text-sm font-bold truncate">ようこそ.md</h1>
+                        <i data-lucide="chevron-down" class="w-3.5 h-3.5 opacity-50 shrink-0"></i>
+                    </div>
+                    <p id="doc-stats" class="text-[11px] opacity-60 truncate">読了目安 1分 • 0文字</p>
+                </div>
+            </button>
+
+            <!-- 右側: クイックアクション -->
+            <div class="flex items-center gap-1 shrink-0">
+                <!-- 検索ボタン -->
+                <button id="toggle-search-btn" aria-label="文書内検索" class="p-2.5 rounded-xl hover:bg-black/5 active:scale-95 transition-all">
+                    <i data-lucide="search" class="w-5 h-5"></i>
+                </button>
+                <!-- 共有・書き出しメニューボタン -->
+                <button id="open-export-btn" aria-label="書き出しと共有" class="p-2.5 rounded-xl hover:bg-black/5 active:scale-95 transition-all">
+                    <i data-lucide="share" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- 文書内検索バー (トグル表示) -->
+        <div id="search-bar" class="hidden max-w-3xl mx-auto px-4 pb-3">
+            <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-black/5 border border-black/10">
+                <i data-lucide="search" class="w-4 h-4 opacity-50 shrink-0"></i>
+                <input type="text" id="search-input" placeholder="文書内を検索..." class="w-full bg-transparent text-base outline-none placeholder:opacity-50">
+                <span id="search-count" class="text-xs opacity-60 shrink-0 font-mono hidden">0件</span>
+                <button id="clear-search-btn" class="p-1 rounded-lg opacity-60 hover:opacity-100 hidden">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- 読書進捗プログレスバー -->
+        <div class="w-full h-[2px] bg-transparent overflow-hidden">
+            <div id="reading-progress" class="h-full bg-blue-600 transition-all duration-150 w-0"></div>
+        </div>
+    </header>
+
+    <!-- メインコンテンツエリア -->
+    <main class="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-32">
+
+        <!-- 閲覧モード (Markdownレンダリング領域) -->
+        <!-- Tailwindのarbitrary variantsを用いて、Markdownから生成されたHTMLタグを美しくスタイル定義 -->
+        <article id="reader-view" class="
+            w-full break-words leading-relaxed transition-all duration-200
+            [&_h1]:text-2xl [&_h1]:sm:text-3xl [&_h1]:font-bold [&_h1]:tracking-tight [&_h1]:mt-2 [&_h1]:mb-5 [&_h1]:pb-3 [&_h1]:border-b [&_h1]:border-current/15 [&_h1]:scroll-mt-20
+            [&_h2]:text-xl [&_h2]:sm:text-2xl [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:mt-8 [&_h2]:mb-4 [&_h2]:pb-2 [&_h2]:border-b [&_h2]:border-current/10 [&_h2]:scroll-mt-20
+            [&_h3]:text-lg [&_h3]:sm:text-xl [&_h3]:font-semibold [&_h3]:mt-6 [&_h3]:mb-3 [&_h3]:scroll-mt-20
+            [&_h4]:text-base [&_h4]:font-semibold [&_h4]:mt-5 [&_h4]:mb-2 [&_h4]:scroll-mt-20
+            [&_p]:my-4 [&_p]:leading-[1.85]
+            [&_a]:text-blue-600 [&_a]:underline [&_a]:underline-offset-4 [&_a]:decoration-blue-500/40 [&_a:hover]:decoration-blue-600
+            [&_strong]:font-bold
+            [&_em]:italic
+            [&_del]:line-through [&_del]:opacity-60
+            [&_ul]:my-4 [&_ul]:pl-6 [&_ul]:list-disc [&_ul]:space-y-1.5
+            [&_ol]:my-4 [&_ol]:pl-6 [&_ol]:list-decimal [&_ol]:space-y-1.5
+            [&_li>ul]:my-1.5 [&_li>ol]:my-1.5
+            [&_blockquote]:my-5 [&_blockquote]:pl-4 [&_blockquote]:py-2 [&_blockquote]:pr-3 [&_blockquote]:border-l-4 [&_blockquote]:border-blue-500 [&_blockquote]:bg-blue-500/5 [&_blockquote]:rounded-r-xl [&_blockquote]:opacity-90
+            [&_blockquote_p]:my-1
+            [&_hr]:my-8 [&_hr]:border-0 [&_hr]:h-px [&_hr]:bg-current/15
+            [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-2xl [&_img]:my-5 [&_img]:shadow-md [&_img]:mx-auto
+            [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.875em] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:bg-current/10
+            [&_table]:w-full [&_table]:border-collapse [&_table]:text-sm
+            [&_th]:text-left [&_th]:font-semibold [&_th]:p-3 [&_th]:border-b-2 [&_th]:border-current/20 [&_th]:bg-current/5
+            [&_td]:p-3 [&_td]:border-b [&_td]:border-current/10
+            [&_input[type=checkbox]]:w-4 [&_input[type=checkbox]]:h-4 [&_input[type=checkbox]]:mr-2 [&_input[type=checkbox]]:accent-blue-600 [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:align-middle
+            [&_mark]:bg-amber-300/70 [&_mark]:text-slate-900 [&_mark]:px-0.5 [&_mark]:rounded
+        ">
+            <!-- JavaScriptによりMarkdownがここにレンダリングされます -->
+        </article>
+
+        <!-- 編集モード (iPhone入力補助バー付きエディタ) -->
+        <section id="editor-view" class="hidden flex-col gap-3">
+            <!-- ファイル名編集欄 -->
+            <div class="flex items-center gap-2">
+                <input type="text" id="editor-filename-input" placeholder="ファイル名.md" class="flex-1 px-3.5 py-2.5 rounded-xl border border-current/15 bg-current/[0.03] text-base font-medium outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all">
+                <button id="done-edit-btn" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-sm active:scale-95 transition-all shrink-0">
+                    完了
+                </button>
+            </div>
+
+            <!-- iPhone向けMarkdown記号クイック入力バー -->
+            <div class="flex items-center gap-1.5 overflow-x-auto py-1 no-scrollbar">
+                <button data-snippet="# " class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0"># 見出し</button>
+                <button data-snippet="## " class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">## H2</button>
+                <button data-snippet="**太字**" class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">**B**</button>
+                <button data-snippet="- " class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">- リスト</button>
+                <button data-snippet="- [ ] " class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">[ ] タスク</button>
+                <button data-snippet="> " class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">&gt; 引用</button>
+                <button data-snippet="```js\n\n```" class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">```コード</button>
+                <button data-snippet="[リンク名](https://)" class="snippet-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-current/10 hover:bg-current/15 active:scale-95 shrink-0">リンク</button>
+            </div>
+
+            <!-- テキストエリア (iOSでの自動ズーム防止のため text-base = 16px に設定) -->
+            <textarea id="markdown-editor" rows="18" placeholder="ここにMarkdownを入力、またはペーストしてください..." class="w-full min-h-[58vh] p-4 rounded-2xl border border-current/15 bg-current/[0.03] font-mono text-base leading-relaxed outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 resize-y transition-all"></textarea>
+        </section>
+
+    </main>
+
+    <!-- 右下に控えめに表示する「トップへ戻る」ボタン -->
+    <button id="scroll-top-btn" aria-label="先頭へ戻る" class="fixed right-4 bottom-24 z-20 p-3 rounded-full bg-blue-600 text-white shadow-lg shadow-blue-600/30 opacity-0 pointer-events-none translate-y-3 transition-all duration-300 active:scale-90">
+        <i data-lucide="arrow-up" class="w-5 h-5"></i>
+    </button>
+
+    <!-- ボトムナビゲーションバー (iPhoneでの片手親指操作に最適化) -->
+    <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-30 backdrop-blur-xl border-t transition-colors duration-300 bg-white/90 border-slate-200/80 pb-[env(safe-area-inset-bottom)]">
+        <div class="max-w-3xl mx-auto px-2 h-16 grid grid-cols-5 items-center">
+            <!-- 1. ファイルを開く -->
+            <button id="nav-open-file" class="flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl active:scale-95 transition-all text-blue-600">
+                <i data-lucide="folder-open" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">開く</span>
+            </button>
+
+            <!-- 2. ファイル一覧 (ライブラリ) -->
+            <button id="nav-library" class="flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl active:scale-95 transition-all opacity-75 hover:opacity-100">
+                <i data-lucide="files" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">一覧</span>
+            </button>
+
+            <!-- 3. 閲覧 / 編集 切替 -->
+            <button id="nav-toggle-mode" class="flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl active:scale-95 transition-all opacity-75 hover:opacity-100">
+                <i id="mode-icon" data-lucide="edit-3" class="w-5 h-5"></i>
+                <span id="mode-label" class="text-[10px] font-medium">編集</span>
+            </button>
+
+            <!-- 4. 目次 (TOC) -->
+            <button id="nav-toc" class="flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl active:scale-95 transition-all opacity-75 hover:opacity-100">
+                <i data-lucide="list-tree" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">目次</span>
+            </button>
+
+            <!-- 5. 表示設定 (Aa) -->
+            <button id="nav-appearance" class="flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl active:scale-95 transition-all opacity-75 hover:opacity-100">
+                <i data-lucide="type" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">表示</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- ========================================================= -->
+    <!-- ボトムシート (iOS風モーダルシート群)                      -->
+    <!-- ========================================================= -->
+
+    <!-- 共通バックドロップ -->
+    <div id="sheet-backdrop" class="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] hidden opacity-0 transition-opacity duration-200"></div>
+
+    <!-- 1. 表示設定シート (テーマ・文字サイズ・書体) -->
+    <div id="sheet-appearance" class="sheet-panel fixed inset-x-0 bottom-0 z-50 max-w-xl mx-auto rounded-t-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl transform translate-y-full transition-transform duration-300 hidden bg-white text-slate-900">
+        <div class="w-10 h-1.5 rounded-full bg-current/20 mx-auto mb-5"></div>
+        <div class="flex items-center justify-between mb-5">
+            <h2 class="text-base font-bold">表示設定</h2>
+            <button class="close-sheet-btn p-2 rounded-full bg-current/10 active:scale-90 transition-all">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <!-- テーマ選択 -->
+        <div class="mb-5">
+            <p class="text-xs font-semibold opacity-60 mb-2.5">カラーテーマ</p>
+            <div class="grid grid-cols-3 gap-2.5">
+                <button data-theme="light" class="theme-btn flex flex-col items-center gap-1.5 p-3 rounded-2xl border-2 border-transparent bg-slate-100 text-slate-900 transition-all active:scale-95">
+                    <span class="w-6 h-6 rounded-full bg-white border border-slate-300 shadow-sm"></span>
+                    <span class="text-xs font-semibold">ライト</span>
+                </button>
+                <button data-theme="sepia" class="theme-btn flex flex-col items-center gap-1.5 p-3 rounded-2xl border-2 border-transparent bg-[#f6f0e4] text-[#433422] transition-all active:scale-95">
+                    <span class="w-6 h-6 rounded-full bg-[#efe5d1] border border-[#d6c7ae] shadow-sm"></span>
+                    <span class="text-xs font-semibold">セピア</span>
+                </button>
+                <button data-theme="dark" class="theme-btn flex flex-col items-center gap-1.5 p-3 rounded-2xl border-2 border-transparent bg-zinc-900 text-zinc-100 transition-all active:scale-95">
+                    <span class="w-6 h-6 rounded-full bg-zinc-950 border border-zinc-700 shadow-sm"></span>
+                    <span class="text-xs font-semibold">ダーク</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 文字サイズ選択 -->
+        <div class="mb-5">
+            <div class="flex items-center justify-between mb-2.5">
+                <p class="text-xs font-semibold opacity-60">文字サイズ</p>
+                <span id="font-size-label" class="text-xs font-mono opacity-75">標準 (16px)</span>
+            </div>
+            <div class="grid grid-cols-4 gap-2 p-1 rounded-2xl bg-current/5">
+                <button data-size="sm" class="size-btn py-2.5 rounded-xl text-xs font-semibold transition-all">小</button>
+                <button data-size="base" class="size-btn py-2.5 rounded-xl text-sm font-semibold transition-all">標準</button>
+                <button data-size="lg" class="size-btn py-2.5 rounded-xl text-base font-semibold transition-all">大</button>
+                <button data-size="xl" class="size-btn py-2.5 rounded-xl text-lg font-semibold transition-all">特大</button>
+            </div>
+        </div>
+
+        <!-- フォント切替 -->
+        <div>
+            <p class="text-xs font-semibold opacity-60 mb-2.5">フォント</p>
+            <div class="grid grid-cols-2 gap-2.5">
+                <button data-font="sans" class="font-btn py-3 px-4 rounded-2xl border-2 border-transparent bg-current/5 font-sans text-sm font-semibold transition-all active:scale-95">
+                    ゴシック体
+                </button>
+                <button data-font="serif" class="font-btn py-3 px-4 rounded-2xl border-2 border-transparent bg-current/5 font-serif text-sm font-semibold transition-all active:scale-95">
+                    明朝体
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. 目次 (TOC) シート -->
+    <div id="sheet-toc" class="sheet-panel fixed inset-x-0 bottom-0 z-50 max-w-xl mx-auto rounded-t-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl transform translate-y-full transition-transform duration-300 hidden bg-white text-slate-900 max-h-[75vh] flex flex-col">
+        <div class="w-10 h-1.5 rounded-full bg-current/20 mx-auto mb-4 shrink-0"></div>
+        <div class="flex items-center justify-between mb-4 shrink-0">
+            <h2 class="text-base font-bold flex items-center gap-2">
+                <i data-lucide="list-tree" class="w-4 h-4 text-blue-600"></i>
+                目次
+            </h2>
+            <button class="close-sheet-btn p-2 rounded-full bg-current/10 active:scale-90 transition-all">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+        <div id="toc-list" class="overflow-y-auto flex-1 space-y-1 pr-1">
+            <!-- JSで見出し一覧を挿入 -->
+        </div>
+    </div>
+
+    <!-- 3. ライブラリ (最近開いたファイル＆新規作成) シート -->
+    <div id="sheet-library" class="sheet-panel fixed inset-x-0 bottom-0 z-50 max-w-xl mx-auto rounded-t-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl transform translate-y-full transition-transform duration-300 hidden bg-white text-slate-900 max-h-[80vh] flex flex-col">
+        <div class="w-10 h-1.5 rounded-full bg-current/20 mx-auto mb-4 shrink-0"></div>
+        <div class="flex items-center justify-between mb-4 shrink-0">
+            <h2 class="text-base font-bold flex items-center gap-2">
+                <i data-lucide="files" class="w-4 h-4 text-blue-600"></i>
+                ドキュメント一覧
+            </h2>
+            <div class="flex items-center gap-2">
+                <button id="create-new-doc-btn" class="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold active:scale-95 transition-all">
+                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                    新規メモ
+                </button>
+                <button class="close-sheet-btn p-2 rounded-full bg-current/10 active:scale-90 transition-all">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+        <p class="text-xs opacity-60 mb-3 shrink-0">読み込んだファイルはブラウザ内に一時保存され、いつでも切り替えできます。</p>
+        <div id="library-list" class="overflow-y-auto flex-1 space-y-2 pr-1">
+            <!-- JSでファイル一覧を挿入 -->
+        </div>
+    </div>
+
+    <!-- 4. 共有・書き出しシート -->
+    <div id="sheet-export" class="sheet-panel fixed inset-x-0 bottom-0 z-50 max-w-xl mx-auto rounded-t-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl transform translate-y-full transition-transform duration-300 hidden bg-white text-slate-900">
+        <div class="w-10 h-1.5 rounded-full bg-current/20 mx-auto mb-4"></div>
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-bold">共有・書き出し</h2>
+            <button class="close-sheet-btn p-2 rounded-full bg-current/10 active:scale-90 transition-all">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+        <div class="space-y-2.5">
+            <button id="action-copy-md" class="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-current/5 hover:bg-current/10 active:scale-[0.98] transition-all text-left">
+                <div class="p-2 rounded-xl bg-blue-500/15 text-blue-600"><i data-lucide="copy" class="w-5 h-5"></i></div>
+                <div>
+                    <p class="text-sm font-semibold">Markdownをコピー</p>
+                    <p class="text-xs opacity-60">元のテキストをクリップボードにコピー</p>
+                </div>
+            </button>
+            <button id="action-download-md" class="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-current/5 hover:bg-current/10 active:scale-[0.98] transition-all text-left">
+                <div class="p-2 rounded-xl bg-emerald-500/15 text-emerald-600"><i data-lucide="download" class="w-5 h-5"></i></div>
+                <div>
+                    <p class="text-sm font-semibold">.mdファイルとして保存</p>
+                    <p class="text-xs opacity-60">iPhoneの「ファイル」にダウンロード</p>
+                </div>
+            </button>
+            <button id="action-print" class="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-current/5 hover:bg-current/10 active:scale-[0.98] transition-all text-left">
+                <div class="p-2 rounded-xl bg-purple-500/15 text-purple-600"><i data-lucide="printer" class="w-5 h-5"></i></div>
+                <div>
+                    <p class="text-sm font-semibold">プリント / PDFとして保存</p>
+                    <p class="text-xs opacity-60">Safariのプリント画面からPDF化できます</p>
+                </div>
+            </button>
+            <button id="action-install-guide" class="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-current/5 hover:bg-current/10 active:scale-[0.98] transition-all text-left">
+                <div class="p-2 rounded-xl bg-amber-500/15 text-amber-600"><i data-lucide="smartphone" class="w-5 h-5"></i></div>
+                <div>
+                    <p class="text-sm font-semibold">ホーム画面に追加（Chrome / Safari）</p>
+                    <p class="text-xs opacity-60">iPhoneのホーム画面にアプリとして配置する手順</p>
+                </div>
+            </button>
+        </div>
+    </div>
+
+    <!-- 5. ホーム画面に追加ガイドシート (Chrome / Safari向け) -->
+    <div id="sheet-install" class="sheet-panel fixed inset-x-0 bottom-0 z-50 max-w-xl mx-auto rounded-t-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl transform translate-y-full transition-transform duration-300 hidden bg-white text-slate-900 max-h-[82vh] flex flex-col">
+        <div class="w-10 h-1.5 rounded-full bg-current/20 mx-auto mb-4 shrink-0"></div>
+        <div class="flex items-center justify-between mb-4 shrink-0">
+            <h2 class="text-base font-bold flex items-center gap-2">
+                <i data-lucide="smartphone" class="w-4 h-4 text-blue-600"></i>
+                iPhoneのホーム画面に追加
+            </h2>
+            <button class="close-sheet-btn p-2 rounded-full bg-current/10 active:scale-90 transition-all">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+        <div class="overflow-y-auto space-y-3 text-sm leading-relaxed pr-1">
+            <div class="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs">
+                <p class="font-bold text-blue-600 mb-1">事前準備（重要）</p>
+                <p class="opacity-85">iPhoneの「ホーム画面に追加」を使うには、このHTMLを <strong>GitHub Pages</strong> や <strong>Netlify Drop</strong> などにアップロードして <code>https://</code> のURLで開く必要があります。</p>
+            </div>
+            <ol class="space-y-2.5 text-xs sm:text-sm">
+                <li class="flex items-start gap-2.5 p-3 rounded-2xl bg-current/5">
+                    <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">1</span>
+                    <div>iPhoneの <strong>Chrome</strong> でアプリのURLを開きます。</div>
+                </li>
+                <li class="flex items-start gap-2.5 p-3 rounded-2xl bg-current/5">
+                    <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">2</span>
+                    <div>アドレスバー右側の <strong>共有アイコン（四角から上矢印）</strong> をタップします。</div>
+                </li>
+                <li class="flex items-start gap-2.5 p-3 rounded-2xl bg-current/5">
+                    <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">3</span>
+                    <div>メニューを下にスクロールして <strong>「ホーム画面に追加」</strong> をタップします。</div>
+                </li>
+                <li class="flex items-start gap-2.5 p-3 rounded-2xl bg-current/5">
+                    <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">4</span>
+                    <div>アプリ名（<code>MD Reader</code>）を確認して右上の <strong>「追加」</strong> をタップするとホーム画面に配置されます。</div>
+                </li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- カスタム削除確認モーダル (alert/confirmは不使用) -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+        <div id="confirm-modal-card" class="w-full max-w-xs rounded-3xl p-5 shadow-2xl bg-white text-slate-900">
+            <h3 class="text-base font-bold mb-2">ドキュメントを削除しますか？</h3>
+            <p id="confirm-modal-desc" class="text-sm opacity-70 mb-5">この操作は取り消せません。</p>
+            <div class="grid grid-cols-2 gap-2.5">
+                <button id="confirm-cancel-btn" class="py-2.5 rounded-xl bg-current/10 text-sm font-semibold active:scale-95 transition-all">キャンセル</button>
+                <button id="confirm-ok-btn" class="py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold active:scale-95 transition-all">削除する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 (画面上部にふわっと表示) -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-900/90 text-white text-xs font-semibold shadow-xl backdrop-blur-md flex items-center gap-2 opacity-0 pointer-events-none -translate-y-2 transition-all duration-300 whitespace-nowrap">
+        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+        <span id="toast-message">コピーしました</span>
+    </div>
+
+    <script>
+        /**
+         * =================================================================
+         * MD Reader — iPhone最適化 Markdownビューワー ロジック
+         * =================================================================
+         */
+        (() => {
+            // ストレージキー定義
+            const STORAGE_DOCS_KEY = 'md_reader_documents_v1';
+            const STORAGE_PREFS_KEY = 'md_reader_preferences_v1';
+            const STORAGE_ACTIVE_KEY = 'md_reader_active_doc_v1';
+
+            // 初回起動時に表示する日本語サンプルMarkdown
+            const SAMPLE_MARKDOWN = `# MD Reader へようこそ
+
+iPhoneで **.md（Markdown）ファイル** を快適に読むために設計されたビューワーです。片手で操作できるボトムバーから、すべての機能にすぐアクセスできます。
+
+## 主な機能
+
+- **ファイルを開く**: 下部の「開く」ボタンから、iPhoneの「ファイル」アプリやiCloud Driveにある \`.md\` ファイルを直接読み込めます。
+- **3つの読書テーマ**: 「表示」ボタンから **ライト・セピア・ダーク** を切り替え可能。夜間の読書にも目に優しい設計です。
+- **文字サイズ＆書体**: 画面の読みやすさに合わせて4段階のサイズと、ゴシック体・明朝体を選べます。
+- **目次ジャンプ**: 長いドキュメントでも「目次」ボタンから見出しへスムーズに移動できます。
+
+---
+
+## タスクリストの表示
+
+閲覧モードでもチェックリストの進捗がひと目でわかります。
+
+- [x] iPhone向けのレスポンシブデザイン対応
+- [x] コードブロックのシンタックスハイライト＆ワンタップコピー
+- [x] 横長テーブルのスムーズスクロール対応
+- [ ] お手持ちの \`.md\` ファイルを読み込んでみる
+
+## 引用とコードブロック
+
+> 「シンプルさは究極の洗練である。」
+> — レオナルド・ダ・ヴィンチ
+
+コードブロックは言語に合わせて色分けされ、右上のボタンからワンタップでコピーできます。
+
+\`\`\`javascript
+// iPhoneでも見やすいシンタックスハイライト
+function greetReader(device = "iPhone") {
+  const message = \`\${device}で快適なMarkdown読書を！\`;
+  console.log(message);
+  return message;
+}
+
+greetReader();
+\`\`\`
+
+## テーブル表示（横スクロール対応）
+
+画面幅を超える表も、レイアウトを崩さず指で横にスワイプして閲覧できます。
+
+| 機能 | 場所 | 説明 |
+| :--- | :--- | :--- |
+| ファイル読込 | 左下「開く」 | \`.md\` / \`.txt\` を選択 |
+| 文書切替 | 下部「一覧」 | 開いた履歴・新規メモ作成 |
+| 編集モード | 中央「編集」 | 記号バー付きで簡単編集 |
+| 表示設定 | 右下「表示」 | テーマ・文字サイズ・フォント |
+
+## ちょっとしたヒント
+
+Safariの共有ボタンから **「ホーム画面に追加」** を選ぶと、アドレスバーが消えてiPhoneのネイティブアプリのような画面で使えます。ぜひお試しください！
+`;
+
+            // アプリケーション状態管理
+            let state = {
+                docs: [],
+                activeDocId: null,
+                mode: 'reader', // 'reader' | 'editor'
+                searchQuery: '',
+                prefs: {
+                    theme: 'light', // 'light' | 'sepia' | 'dark'
+                    fontSize: 'base', // 'sm' | 'base' | 'lg' | 'xl'
+                    fontFamily: 'sans' // 'sans' | 'serif'
+                },
+                pendingDeleteId: null
+            };
+
+            // テーマごとのクラス定義 (Tailwind CSSのみで全テーマを切り替え)
+            const THEME_CONFIG = {
+                light: {
+                    body: ['bg-slate-50', 'text-slate-900'],
+                    bar: ['bg-white/90', 'border-slate-200/80', 'text-slate-900'],
+                    sheet: ['bg-white', 'text-slate-900'],
+                    themeColor: '#ffffff',
+                    hljsUrl: 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css'
+                },
+                sepia: {
+                    body: ['bg-[#f6f0e4]', 'text-[#433422]'],
+                    bar: ['bg-[#efe7d6]/92', 'border-[#dfd3bc]', 'text-[#433422]'],
+                    sheet: ['bg-[#f6f0e4]', 'text-[#433422]'],
+                    themeColor: '#efe7d6',
+                    hljsUrl: 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-light.min.css'
+                },
+                dark: {
+                    body: ['bg-zinc-950', 'text-zinc-100'],
+                    bar: ['bg-zinc-900/90', 'border-zinc-800', 'text-zinc-100'],
+                    sheet: ['bg-zinc-900', 'text-zinc-100'],
+                    themeColor: '#18181b',
+                    hljsUrl: 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark-dimmed.min.css'
+                }
+            };
+
+            const FONT_SIZE_MAP = {
+                sm: { cls: 'text-[14px]', label: '小 (14px)' },
+                base: { cls: 'text-[16px]', label: '標準 (16px)' },
+                lg: { cls: 'text-[18px]', label: '大 (18px)' },
+                xl: { cls: 'text-[20px]', label: '特大 (20px)' }
+            };
+
+            // DOM要素キャッシュ
+            const els = {
+                fileInput: document.getElementById('file-input'),
+                dropOverlay: document.getElementById('drop-overlay'),
+                header: document.getElementById('app-header'),
+                bottomNav: document.getElementById('bottom-nav'),
+                headerDocBtn: document.getElementById('header-doc-btn'),
+                currentFilename: document.getElementById('current-filename'),
+                docStats: document.getElementById('doc-stats'),
+                readingProgress: document.getElementById('reading-progress'),
+                readerView: document.getElementById('reader-view'),
+                editorView: document.getElementById('editor-view'),
+                editorFilenameInput: document.getElementById('editor-filename-input'),
+                markdownEditor: document.getElementById('markdown-editor'),
+                doneEditBtn: document.getElementById('done-edit-btn'),
+                scrollTopBtn: document.getElementById('scroll-top-btn'),
+                // 検索
+                toggleSearchBtn: document.getElementById('toggle-search-btn'),
+                searchBar: document.getElementById('search-bar'),
+                searchInput: document.getElementById('search-input'),
+                searchCount: document.getElementById('search-count'),
+                clearSearchBtn: document.getElementById('clear-search-btn'),
+                // ナビボタン
+                navOpenFile: document.getElementById('nav-open-file'),
+                navLibrary: document.getElementById('nav-library'),
+                navToggleMode: document.getElementById('nav-toggle-mode'),
+                modeIcon: document.getElementById('mode-icon'),
+                modeLabel: document.getElementById('mode-label'),
+                navToc: document.getElementById('nav-toc'),
+                navAppearance: document.getElementById('nav-appearance'),
+                openExportBtn: document.getElementById('open-export-btn'),
+                // シート関連
+                backdrop: document.getElementById('sheet-backdrop'),
+                sheetAppearance: document.getElementById('sheet-appearance'),
+                sheetToc: document.getElementById('sheet-toc'),
+                sheetLibrary: document.getElementById('sheet-library'),
+                sheetExport: document.getElementById('sheet-export'),
+                sheetInstall: document.getElementById('sheet-install'),
+                tocList: document.getElementById('toc-list'),
+                libraryList: document.getElementById('library-list'),
+                createNewDocBtn: document.getElementById('create-new-doc-btn'),
+                fontSizeLabel: document.getElementById('font-size-label'),
+                hljsThemeLink: document.getElementById('hljs-theme-link'),
+                themeColorMeta: document.getElementById('theme-color-meta'),
+                // 書き出しアクション
+                actionCopyMd: document.getElementById('action-copy-md'),
+                actionDownloadMd: document.getElementById('action-download-md'),
+                actionPrint: document.getElementById('action-print'),
+                actionInstallGuide: document.getElementById('action-install-guide'),
+                // 確認モーダル＆トースト
+                confirmModal: document.getElementById('confirm-modal'),
+                confirmModalCard: document.getElementById('confirm-modal-card'),
+                confirmModalDesc: document.getElementById('confirm-modal-desc'),
+                confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+                confirmOkBtn: document.getElementById('confirm-ok-btn'),
+                toast: document.getElementById('toast'),
+                toastMessage: document.getElementById('toast-message')
+            };
+
+            let toastTimer = null;
+
+            /**
+             * トースト通知を表示する
+             */
+            function showToast(message) {
+                els.toastMessage.textContent = message;
+                els.toast.classList.remove('opacity-0', '-translate-y-2');
+                els.toast.classList.add('opacity-100', 'translate-y-0');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => {
+                    els.toast.classList.add('opacity-0', '-translate-y-2');
+                    els.toast.classList.remove('opacity-100', 'translate-y-0');
+                }, 2200);
+            }
+
+            /**
+             * iFrame環境でも安全に動作するクリップボードコピー処理
+             */
+            function copyTextToClipboard(text) {
+                try {
+                    const textarea = document.createElement('textarea');
+                    textarea.value = text;
+                    textarea.style.position = 'fixed';
+                    textarea.style.top = '-9999px';
+                    textarea.style.left = '-9999px';
+                    textarea.setAttribute('readonly', '');
+                    document.body.appendChild(textarea);
+                    textarea.select();
+                    textarea.setSelectionRange(0, text.length);
+                    const success = document.execCommand('copy');
+                    document.body.removeChild(textarea);
+                    return success;
+                } catch (err) {
+                    console.error('Copy error:', err);
+                    return false;
+                }
+            }
+
+            /**
+             * ローカルストレージから初期データを読み込む
+             */
+            function loadState() {
+                try {
+                    // 設定読み込み
+                    const savedPrefs = localStorage.getItem(STORAGE_PREFS_KEY);
+                    if (savedPrefs) {
+                        state.prefs = { ...state.prefs, ...JSON.parse(savedPrefs) };
+                    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                        // 初回起動時にiPhoneがダークモードなら自動でダークテーマにする
+                        state.prefs.theme = 'dark';
+                    }
+
+                    // ドキュメント一覧読み込み
+                    const savedDocs = localStorage.getItem(STORAGE_DOCS_KEY);
+                    if (savedDocs) {
+                        const parsed = JSON.parse(savedDocs);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            state.docs = parsed;
+                        }
+                    }
+
+                    // 空の場合はサンプル文書をセット
+                    if (state.docs.length === 0) {
+                        state.docs = [{
+                            id: 'sample-welcome',
+                            name: 'ようこそ.md',
+                            content: SAMPLE_MARKDOWN,
+                            updatedAt: Date.now()
+                        }];
+                    }
+
+                    const savedActiveId = localStorage.getItem(STORAGE_ACTIVE_KEY);
+                    const exists = state.docs.some(d => d.id === savedActiveId);
+                    state.activeDocId = exists ? savedActiveId : state.docs[0].id;
+                } catch (err) {
+                    console.error('State load failed:', err);
+                    state.docs = [{
+                        id: 'sample-welcome',
+                        name: 'ようこそ.md',
+                        content: SAMPLE_MARKDOWN,
+                        updatedAt: Date.now()
+                    }];
+                    state.activeDocId = 'sample-welcome';
+                }
+            }
+
+            /**
+             * ローカルストレージへ保存
+             */
+            function saveState() {
+                try {
+                    localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(state.docs));
+                    localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify(state.prefs));
+                    localStorage.setItem(STORAGE_ACTIVE_KEY, state.activeDocId || '');
+                } catch (err) {
+                    console.warn('Storage quota exceeded or unavailable:', err);
+                }
+            }
+
+            /**
+             * 現在アクティブなドキュメントを取得
+             */
+            function getActiveDoc() {
+                return state.docs.find(d => d.id === state.activeDocId) || state.docs[0];
+            }
+
+            /**
+             * 表示テーマ・文字サイズ・フォントをUI全体に適用
+             */
+            function applyPreferences() {
+                const { theme, fontSize, fontFamily } = state.prefs;
+                const cfg = THEME_CONFIG[theme] || THEME_CONFIG.light;
+
+                // すべてのテーマ用クラスを一旦リセット
+                const allBodyClasses = Object.values(THEME_CONFIG).flatMap(t => t.body);
+                const allBarClasses = Object.values(THEME_CONFIG).flatMap(t => t.bar);
+                const allSheetClasses = Object.values(THEME_CONFIG).flatMap(t => t.sheet);
+
+                document.body.classList.remove(...allBodyClasses, 'font-sans', 'font-serif');
+                document.body.classList.add(...cfg.body, fontFamily === 'serif' ? 'font-serif' : 'font-sans');
+
+                [els.header, els.bottomNav].forEach(el => {
+                    el.classList.remove(...allBarClasses);
+                    el.classList.add(...cfg.bar);
+                });
+
+                document.querySelectorAll('.sheet-panel').forEach(panel => {
+                    panel.classList.remove(...allSheetClasses);
+                    panel.classList.add(...cfg.sheet);
+                });
+                els.confirmModalCard.classList.remove(...allSheetClasses);
+                els.confirmModalCard.classList.add(...cfg.sheet);
+
+                // コードハイライトのテーマ切替
+                if (els.hljsThemeLink.getAttribute('href') !== cfg.hljsUrl) {
+                    els.hljsThemeLink.setAttribute('href', cfg.hljsUrl);
+                }
+
+                // iPhoneのステータスバー・ブラウザ上部のテーマカラーを同期
+                if (els.themeColorMeta && cfg.themeColor) {
+                    els.themeColorMeta.setAttribute('content', cfg.themeColor);
+                }
+
+                // 文字サイズ適用
+                Object.values(FONT_SIZE_MAP).forEach(f => els.readerView.classList.remove(f.cls));
+                const sizeObj = FONT_SIZE_MAP[fontSize] || FONT_SIZE_MAP.base;
+                els.readerView.classList.add(sizeObj.cls);
+                els.fontSizeLabel.textContent = sizeObj.label;
+
+                // 設定シート内のアクティブボタン表示更新
+                document.querySelectorAll('.theme-btn').forEach(btn => {
+                    const isActive = btn.dataset.theme === theme;
+                    btn.classList.toggle('border-blue-600', isActive);
+                    btn.classList.toggle('ring-2', isActive);
+                    btn.classList.toggle('ring-blue-500/30', isActive);
+                    btn.classList.toggle('border-transparent', !isActive);
+                });
+
+                document.querySelectorAll('.size-btn').forEach(btn => {
+                    const isActive = btn.dataset.size === fontSize;
+                    btn.classList.toggle('bg-blue-600', isActive);
+                    btn.classList.toggle('text-white', isActive);
+                    btn.classList.toggle('shadow-sm', isActive);
+                });
+
+                document.querySelectorAll('.font-btn').forEach(btn => {
+                    const isActive = btn.dataset.font === fontFamily;
+                    btn.classList.toggle('border-blue-600', isActive);
+                    btn.classList.toggle('bg-blue-600/10', isActive);
+                    btn.classList.toggle('border-transparent', !isActive);
+                });
+
+                // ダークモード時のリンク視認性向上
+                if (theme === 'dark') {
+                    els.readerView.classList.add('[&_a]:text-blue-400');
+                    els.readerView.classList.remove('[&_a]:text-blue-600');
+                } else {
+                    els.readerView.classList.add('[&_a]:text-blue-600');
+                    els.readerView.classList.remove('[&_a]:text-blue-400');
+                }
+
+                saveState();
+            }
+
+            /**
+             * Markdownを安全にHTMLへ変換し、iPhone向けに拡張レンダリングを行う
+             */
+            function renderDocument() {
+                const doc = getActiveDoc();
+                if (!doc) return;
+
+                // ヘッダー情報更新
+                els.currentFilename.textContent = doc.name;
+                const plainText = doc.content.replace(/[#*`>\-\[\]()]/g, '').trim();
+                const charCount = plainText.length;
+                const readMinutes = Math.max(1, Math.ceil(charCount / 500));
+                els.docStats.textContent = `読了目安 約${readMinutes}分 • ${charCount.toLocaleString()}文字`;
+
+                // エディタへ内容同期
+                els.editorFilenameInput.value = doc.name;
+                els.markdownEditor.value = doc.content;
+
+                // Marked設定 (GFM・改行反映)
+                marked.setOptions({
+                    gfm: true,
+                    breaks: true
+                });
+
+                try {
+                    const rawHtml = marked.parse(doc.content || '*（内容が空です。「編集」ボタンから入力できます）*');
+                    const cleanHtml = DOMPurify.sanitize(rawHtml, {
+                        USE_PROFILES: { html: true }
+                    });
+                    els.readerView.innerHTML = cleanHtml;
+
+                    // 1. 見出しにIDを付与して目次（TOC）からジャンプ可能にする
+                    const headings = els.readerView.querySelectorAll('h1, h2, h3, h4');
+                    headings.forEach((h, idx) => {
+                        h.id = `md-heading-${idx}`;
+                    });
+
+                    // 2. テーブルを横スクロール可能なカードラッパーで囲む (iPhoneでの横崩れ防止)
+                    els.readerView.querySelectorAll('table').forEach(table => {
+                        const wrapper = document.createElement('div');
+                        wrapper.className = 'w-full overflow-x-auto my-5 rounded-2xl border border-current/15 bg-current/[0.02]';
+                        table.parentNode.insertBefore(wrapper, table);
+                        wrapper.appendChild(table);
+                    });
+
+                    // 3. コードブロックのシンタックスハイライト＋ヘッダー（言語名＆コピーボタン）付与
+                    els.readerView.querySelectorAll('pre').forEach(pre => {
+                        const codeEl = pre.querySelector('code');
+                        if (!codeEl) return;
+
+                        // 言語名の抽出
+                        const langClass = Array.from(codeEl.classList).find(c => c.startsWith('language-'));
+                        const langLabel = langClass ? langClass.replace('language-', '') : 'text';
+
+                        // ハイライト実行
+                        if (window.hljs) {
+                            try {
+                                hljs.highlightElement(codeEl);
+                            } catch (e) {
+                                console.warn('Highlight error:', e);
+                            }
+                        }
+
+                        // コードブロック全体を美しいコンテナにラップ
+                        const container = document.createElement('div');
+                        container.className = 'my-5 rounded-2xl overflow-hidden border border-current/15 shadow-sm';
+
+                        const bar = document.createElement('div');
+                        bar.className = 'flex items-center justify-between px-3.5 py-2 bg-current/[0.06] border-b border-current/10 text-xs';
+
+                        const langSpan = document.createElement('span');
+                        langSpan.className = 'font-mono font-semibold uppercase tracking-wider opacity-70';
+                        langSpan.textContent = langLabel;
+
+                        const copyBtn = document.createElement('button');
+                        copyBtn.type = 'button';
+                        copyBtn.className = 'flex items-center gap-1 px-2.5 py-1 rounded-lg bg-current/10 hover:bg-current/15 active:scale-95 transition-all font-medium';
+                        copyBtn.innerHTML = `<i data-lucide="copy" class="w-3.5 h-3.5"></i><span>コピー</span>`;
+                        copyBtn.addEventListener('click', () => {
+                            const ok = copyTextToClipboard(codeEl.textContent || '');
+                            showToast(ok ? 'コードをコピーしました' : 'コピーに失敗しました');
+                        });
+
+                        bar.appendChild(langSpan);
+                        bar.appendChild(copyBtn);
+
+                        pre.className = 'p-4 overflow-x-auto text-[13px] leading-relaxed font-mono m-0 bg-transparent';
+                        codeEl.classList.add('!bg-transparent', '!p-0');
+
+                        pre.parentNode.insertBefore(container, pre);
+                        container.appendChild(bar);
+                        container.appendChild(pre);
+                    });
+
+                    // 4. 外部リンクは新しいタブで開くように設定
+                    els.readerView.querySelectorAll('a[href]').forEach(a => {
+                        const href = a.getAttribute('href');
+                        if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
+                            a.setAttribute('target', '_blank');
+                            a.setAttribute('rel', 'noopener noreferrer');
+                        }
+                    });
+
+                    // 5. 画像読み込みエラー時のフォールバック
+                    els.readerView.querySelectorAll('img').forEach(img => {
+                        img.addEventListener('error', () => {
+                            img.src = 'https://placehold.co/600x320/e2e8f0/475569?text=Image+Not+Found';
+                        }, { once: true });
+                    });
+
+                    // 6. 検索ハイライトの適用（検索中の場合）
+                    if (state.searchQuery.trim()) {
+                        applySearchHighlight(state.searchQuery.trim());
+                    }
+
+                    // 目次リスト再構築＆アイコン描画
+                    buildTOC();
+                    lucide.createIcons();
+                    updateScrollProgress();
+                } catch (err) {
+                    console.error('Markdown render error:', err);
+                    els.readerView.innerHTML = `<div class="p-4 rounded-2xl bg-rose-500/10 text-rose-600 text-sm">Markdownの表示中にエラーが発生しました。</div>`;
+                }
+            }
+
+            /**
+             * 文書内検索ハイライト処理 (テキストノードのみ安全に置換)
+             */
+            function applySearchHighlight(query) {
+                if (!query) {
+                    els.searchCount.classList.add('hidden');
+                    return;
+                }
+                const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const regex = new RegExp(`(${escaped})`, 'gi');
+                let matchCount = 0;
+
+                const walker = document.createTreeWalker(els.readerView, NodeFilter.SHOW_TEXT, {
+                    acceptNode(node) {
+                        if (!node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+                        const parentTag = node.parentNode ? node.parentNode.nodeName : '';
+                        if (parentTag === 'SCRIPT' || parentTag === 'STYLE' || parentTag === 'BUTTON') {
+                            return NodeFilter.FILTER_REJECT;
+                        }
+                        return regex.test(node.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+                    }
+                });
+
+                const nodes = [];
+                while (walker.nextNode()) nodes.push(walker.currentNode);
+
+                nodes.forEach(node => {
+                    const span = document.createElement('span');
+                    const parts = node.nodeValue.split(regex);
+                    parts.forEach(part => {
+                        if (part.toLowerCase() === query.toLowerCase()) {
+                            const mark = document.createElement('mark');
+                            mark.textContent = part;
+                            span.appendChild(mark);
+                            matchCount++;
+                        } else if (part) {
+                            span.appendChild(document.createTextNode(part));
+                        }
+                    });
+                    node.parentNode.replaceChild(span, node);
+                });
+
+                els.searchCount.textContent = `${matchCount}件`;
+                els.searchCount.classList.remove('hidden');
+
+                // 最初のヒット箇所へスムーズにスクロール
+                const firstMark = els.readerView.querySelector('mark');
+                if (firstMark) {
+                    firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }
+
+            /**
+             * 見出しから目次(TOC)を構築
+             */
+            function buildTOC() {
+                const headings = els.readerView.querySelectorAll('h1, h2, h3, h4');
+                els.tocList.innerHTML = '';
+
+                if (headings.length === 0) {
+                    els.tocList.innerHTML = `<div class="py-10 text-center opacity-50 text-sm">この文書には見出しがありません</div>`;
+                    return;
+                }
+
+                headings.forEach(h => {
+                    const level = parseInt(h.tagName.replace('H', ''), 10);
+                    const btn = document.createElement('button');
+                    const indentClass = level === 1 ? 'pl-2 font-bold' : level === 2 ? 'pl-4 font-semibold' : level === 3 ? 'pl-7 text-sm opacity-85' : 'pl-10 text-xs opacity-75';
+                    btn.className = `w-full text-left py-2.5 pr-3 rounded-xl hover:bg-current/5 active:bg-current/10 transition-all flex items-center gap-2 ${indentClass}`;
+                    btn.innerHTML = `
+                        <span class="w-1.5 h-1.5 rounded-full ${level === 1 ? 'bg-blue-600' : 'bg-current/30'} shrink-0"></span>
+                        <span class="truncate">${h.textContent}</span>
+                    `;
+                    btn.addEventListener('click', () => {
+                        closeAllSheets();
+                        setMode('reader');
+                        setTimeout(() => {
+                            const target = document.getElementById(h.id);
+                            if (target) {
+                                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }
+                        }, 200);
+                    });
+                    els.tocList.appendChild(btn);
+                });
+            }
+
+            /**
+             * ライブラリ一覧（保存済みドキュメント）を描画
+             */
+            function renderLibraryList() {
+                els.libraryList.innerHTML = '';
+
+                state.docs.forEach(doc => {
+                    const isActive = doc.id === state.activeDocId;
+                    const dateStr = new Date(doc.updatedAt).toLocaleDateString('ja-JP', {
+                        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+                    });
+
+                    const row = document.createElement('div');
+                    row.className = `flex items-center justify-between gap-2 p-3 rounded-2xl border transition-all ${
+                        isActive ? 'border-blue-600 bg-blue-600/10' : 'border-current/10 bg-current/[0.03]'
+                    }`;
+
+                    const selectBtn = document.createElement('button');
+                    selectBtn.className = 'flex-1 min-w-0 text-left flex items-center gap-3';
+                    selectBtn.innerHTML = `
+                        <div class="w-9 h-9 rounded-xl ${isActive ? 'bg-blue-600 text-white' : 'bg-current/10'} flex items-center justify-center shrink-0">
+                            <i data-lucide="file-text" class="w-4 h-4"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-sm font-semibold truncate">${escapeHtml(doc.name)}</p>
+                            <p class="text-[11px] opacity-60">${dateStr} • ${doc.content.length.toLocaleString()}文字</p>
+                        </div>
+                    `;
+                    selectBtn.addEventListener('click', () => {
+                        state.activeDocId = doc.id;
+                        saveState();
+                        setMode('reader');
+                        renderDocument();
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        closeAllSheets();
+                    });
+
+                    row.appendChild(selectBtn);
+
+                    // 2つ以上ある場合は削除ボタンを表示
+                    if (state.docs.length > 1) {
+                        const delBtn = document.createElement('button');
+                        delBtn.setAttribute('aria-label', '削除');
+                        delBtn.className = 'p-2.5 rounded-xl opacity-60 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-600 active:scale-90 transition-all shrink-0';
+                        delBtn.innerHTML = `<i data-lucide="trash-2" class="w-4 h-4"></i>`;
+                        delBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            openDeleteConfirm(doc);
+                        });
+                        row.appendChild(delBtn);
+                    }
+
+                    els.libraryList.appendChild(row);
+                });
+
+                lucide.createIcons();
+            }
+
+            /**
+             * HTMLエスケープ補助
+             */
+            function escapeHtml(str) {
+                return str.replace(/[&<>"']/g, m => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[m]));
+            }
+
+            /**
+             * 削除確認カスタムモーダルを開く
+             */
+            function openDeleteConfirm(doc) {
+                state.pendingDeleteId = doc.id;
+                els.confirmModalDesc.textContent = `「${doc.name}」を一覧から削除します。`;
+                els.confirmModal.classList.remove('hidden');
+                els.confirmModal.classList.add('flex');
+            }
+
+            function closeDeleteConfirm() {
+                state.pendingDeleteId = null;
+                els.confirmModal.classList.add('hidden');
+                els.confirmModal.classList.remove('flex');
+            }
+
+            /**
+             * 閲覧モード / 編集モード切替
+             */
+            function setMode(newMode) {
+                state.mode = newMode;
+                if (newMode === 'editor') {
+                    els.readerView.classList.add('hidden');
+                    els.editorView.classList.remove('hidden');
+                    els.editorView.classList.add('flex');
+                    els.modeIcon.setAttribute('data-lucide', 'eye');
+                    els.modeLabel.textContent = '閲覧';
+                    els.navToggleMode.classList.add('text-blue-600', 'opacity-100');
+                    els.navToggleMode.classList.remove('opacity-75');
+                    // 検索バーは閉じる
+                    els.searchBar.classList.add('hidden');
+                } else {
+                    // 編集内容を確定して再レンダリング
+                    syncEditorToActiveDoc();
+                    els.editorView.classList.add('hidden');
+                    els.editorView.classList.remove('flex');
+                    els.readerView.classList.remove('hidden');
+                    els.modeIcon.setAttribute('data-lucide', 'edit-3');
+                    els.modeLabel.textContent = '編集';
+                    els.navToggleMode.classList.remove('text-blue-600', 'opacity-100');
+                    els.navToggleMode.classList.add('opacity-75');
+                    renderDocument();
+                }
+                lucide.createIcons();
+            }
+
+            /**
+             * エディタの入力内容を現在のドキュメントに反映
+             */
+            function syncEditorToActiveDoc() {
+                const doc = getActiveDoc();
+                if (!doc) return;
+                const newName = els.editorFilenameInput.value.trim() || '無題.md';
+                const newContent = els.markdownEditor.value;
+                if (doc.name !== newName || doc.content !== newContent) {
+                    doc.name = newName;
+                    doc.content = newContent;
+                    doc.updatedAt = Date.now();
+                    saveState();
+                }
+            }
+
+            /**
+             * ボトムシートの開閉制御
+             */
+            function openSheet(sheetEl) {
+                closeAllSheets(true);
+                els.backdrop.classList.remove('hidden');
+                sheetEl.classList.remove('hidden');
+                requestAnimationFrame(() => {
+                    els.backdrop.classList.remove('opacity-0');
+                    sheetEl.classList.remove('translate-y-full');
+                });
+            }
+
+            function closeAllSheets(immediate = false) {
+                els.backdrop.classList.add('opacity-0');
+                document.querySelectorAll('.sheet-panel').forEach(panel => {
+                    panel.classList.add('translate-y-full');
+                });
+                if (immediate) {
+                    els.backdrop.classList.add('hidden');
+                    document.querySelectorAll('.sheet-panel').forEach(p => p.classList.add('hidden'));
+                } else {
+                    setTimeout(() => {
+                        els.backdrop.classList.add('hidden');
+                        document.querySelectorAll('.sheet-panel').forEach(p => {
+                            if (p.classList.contains('translate-y-full')) {
+                                p.classList.add('hidden');
+                            }
+                        });
+                    }, 260);
+                }
+            }
+
+            /**
+             * ローカルファイル(.md / .txt)の読み込み処理
+             */
+            function handleFiles(fileList) {
+                if (!fileList || fileList.length === 0) return;
+
+                const files = Array.from(fileList);
+                let loadedCount = 0;
+
+                files.forEach(file => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        try {
+                            const content = String(e.target.result || '');
+                            const newDoc = {
+                                id: 'doc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+                                name: file.name || '無題.md',
+                                content,
+                                updatedAt: Date.now()
+                            };
+                            // 同名ファイルがあれば上書きせず先頭へ追加
+                            state.docs.unshift(newDoc);
+                            state.activeDocId = newDoc.id;
+                            loadedCount++;
+
+                            if (loadedCount === files.length) {
+                                saveState();
+                                setMode('reader');
+                                renderDocument();
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                showToast(`「${newDoc.name}」を開きました`);
+                            }
+                        } catch (err) {
+                            console.error('File parse error:', err);
+                            showToast('ファイルの読み込みに失敗しました');
+                        }
+                    };
+                    reader.onerror = () => {
+                        showToast('ファイルを読み込めませんでした');
+                    };
+                    reader.readAsText(file, 'UTF-8');
+                });
+            }
+
+            /**
+             * スクロール進捗バー＆トップへ戻るボタンの表示制御
+             */
+            function updateScrollProgress() {
+                const scrollTop = window.scrollY || document.documentElement.scrollTop;
+                const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+                const progress = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
+                els.readingProgress.style.width = `${progress}%`;
+
+                // 300px以上スクロールしたらトップへ戻るボタンを表示
+                if (scrollTop > 300 && state.mode === 'reader') {
+                    els.scrollTopBtn.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-3');
+                } else {
+                    els.scrollTopBtn.classList.add('opacity-0', 'pointer-events-none', 'translate-y-3');
+                }
+            }
+
+            /**
+             * イベントリスナー登録
+             */
+            function bindEvents() {
+                // ファイル選択ボタン
+                els.navOpenFile.addEventListener('click', () => {
+                    els.fileInput.value = '';
+                    els.fileInput.click();
+                });
+
+                els.fileInput.addEventListener('change', (e) => {
+                    handleFiles(e.target.files);
+                });
+
+                // ドラッグ＆ドロップ対応
+                let dragCounter = 0;
+                window.addEventListener('dragenter', (e) => {
+                    e.preventDefault();
+                    dragCounter++;
+                    els.dropOverlay.classList.remove('hidden');
+                    els.dropOverlay.classList.add('flex');
+                });
+                window.addEventListener('dragover', (e) => e.preventDefault());
+                window.addEventListener('dragleave', (e) => {
+                    e.preventDefault();
+                    dragCounter--;
+                    if (dragCounter <= 0) {
+                        dragCounter = 0;
+                        els.dropOverlay.classList.add('hidden');
+                        els.dropOverlay.classList.remove('flex');
+                    }
+                });
+                window.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    dragCounter = 0;
+                    els.dropOverlay.classList.add('hidden');
+                    els.dropOverlay.classList.remove('flex');
+                    if (e.dataTransfer && e.dataTransfer.files) {
+                        handleFiles(e.dataTransfer.files);
+                    }
+                });
+
+                // ボトムナビ＆ヘッダーボタン
+                els.navLibrary.addEventListener('click', () => {
+                    renderLibraryList();
+                    openSheet(els.sheetLibrary);
+                });
+                els.headerDocBtn.addEventListener('click', () => {
+                    renderLibraryList();
+                    openSheet(els.sheetLibrary);
+                });
+
+                els.navToggleMode.addEventListener('click', () => {
+                    setMode(state.mode === 'reader' ? 'editor' : 'reader');
+                });
+                els.doneEditBtn.addEventListener('click', () => {
+                    setMode('reader');
+                    showToast('変更を保存しました');
+                });
+
+                els.navToc.addEventListener('click', () => {
+                    if (state.mode === 'editor') {
+                        syncEditorToActiveDoc();
+                        renderDocument();
+                    }
+                    openSheet(els.sheetToc);
+                });
+
+                els.navAppearance.addEventListener('click', () => {
+                    openSheet(els.sheetAppearance);
+                });
+
+                els.openExportBtn.addEventListener('click', () => {
+                    if (state.mode === 'editor') syncEditorToActiveDoc();
+                    openSheet(els.sheetExport);
+                });
+
+                // シートを閉じる
+                els.backdrop.addEventListener('click', () => closeAllSheets());
+                document.querySelectorAll('.close-sheet-btn').forEach(btn => {
+                    btn.addEventListener('click', () => closeAllSheets());
+                });
+
+                // 表示設定切替
+                document.querySelectorAll('.theme-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        state.prefs.theme = btn.dataset.theme;
+                        applyPreferences();
+                    });
+                });
+                document.querySelectorAll('.size-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        state.prefs.fontSize = btn.dataset.size;
+                        applyPreferences();
+                    });
+                });
+                document.querySelectorAll('.font-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        state.prefs.fontFamily = btn.dataset.font;
+                        applyPreferences();
+                    });
+                });
+
+                // 新規メモ作成
+                els.createNewDocBtn.addEventListener('click', () => {
+                    const newDoc = {
+                        id: 'doc-' + Date.now(),
+                        name: `メモ_${new Date().toLocaleDateString('ja-JP').replace(/\//g, '-')}.md`,
+                        content: `# 新しいメモ\n\nここにMarkdownを書いてみましょう。\n`,
+                        updatedAt: Date.now()
+                    };
+                    state.docs.unshift(newDoc);
+                    state.activeDocId = newDoc.id;
+                    saveState();
+                    renderDocument();
+                    closeAllSheets();
+                    setMode('editor');
+                    showToast('新規メモを作成しました');
+                });
+
+                // エディタ自動保存（入力時）
+                let saveTimeout = null;
+                const handleEditorInput = () => {
+                    clearTimeout(saveTimeout);
+                    saveTimeout = setTimeout(() => {
+                        syncEditorToActiveDoc();
+                    }, 300);
+                };
+                els.markdownEditor.addEventListener('input', handleEditorInput);
+                els.editorFilenameInput.addEventListener('input', handleEditorInput);
+
+                // Markdown記号スニペット挿入 (iPhone入力支援)
+                document.querySelectorAll('.snippet-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const snippet = btn.dataset.snippet.replace(/\\n/g, '\n');
+                        const ta = els.markdownEditor;
+                        const start = ta.selectionStart;
+                        const end = ta.selectionEnd;
+                        const text = ta.value;
+                        ta.value = text.slice(0, start) + snippet + text.slice(end);
+                        const cursorPos = start + snippet.length;
+                        ta.focus();
+                        ta.setSelectionRange(cursorPos, cursorPos);
+                        syncEditorToActiveDoc();
+                    });
+                });
+
+                // 文書内検索
+                els.toggleSearchBtn.addEventListener('click', () => {
+                    if (state.mode === 'editor') setMode('reader');
+                    const isHidden = els.searchBar.classList.toggle('hidden');
+                    if (!isHidden) {
+                        els.searchInput.focus();
+                    } else {
+                        state.searchQuery = '';
+                        els.searchInput.value = '';
+                        els.clearSearchBtn.classList.add('hidden');
+                        els.searchCount.classList.add('hidden');
+                        renderDocument();
+                    }
+                });
+
+                let searchTimer = null;
+                els.searchInput.addEventListener('input', (e) => {
+                    const q = e.target.value;
+                    state.searchQuery = q;
+                    els.clearSearchBtn.classList.toggle('hidden', !q);
+                    clearTimeout(searchTimer);
+                    searchTimer = setTimeout(() => {
+                        renderDocument();
+                    }, 200);
+                });
+
+                els.clearSearchBtn.addEventListener('click', () => {
+                    state.searchQuery = '';
+                    els.searchInput.value = '';
+                    els.clearSearchBtn.classList.add('hidden');
+                    els.searchCount.classList.add('hidden');
+                    renderDocument();
+                    els.searchInput.focus();
+                });
+
+                // 書き出し・共有アクション
+                els.actionCopyMd.addEventListener('click', () => {
+                    const doc = getActiveDoc();
+                    const ok = copyTextToClipboard(doc ? doc.content : '');
+                    closeAllSheets();
+                    showToast(ok ? 'Markdownをコピーしました' : 'コピーに失敗しました');
+                });
+
+                els.actionDownloadMd.addEventListener('click', () => {
+                    const doc = getActiveDoc();
+                    if (!doc) return;
+                    try {
+                        const blob = new Blob([doc.content], { type: 'text/markdown;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = doc.name.endsWith('.md') ? doc.name : `${doc.name}.md`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                        closeAllSheets();
+                        showToast('ダウンロードを開始しました');
+                    } catch (err) {
+                        console.error('Download error:', err);
+                        showToast('保存に失敗しました');
+                    }
+                });
+
+                els.actionPrint.addEventListener('click', () => {
+                    closeAllSheets();
+                    setTimeout(() => window.print(), 300);
+                });
+
+                els.actionInstallGuide.addEventListener('click', () => {
+                    openSheet(els.sheetInstall);
+                });
+
+                // 削除確認モーダル
+                els.confirmCancelBtn.addEventListener('click', closeDeleteConfirm);
+                els.confirmOkBtn.addEventListener('click', () => {
+                    if (state.pendingDeleteId) {
+                        state.docs = state.docs.filter(d => d.id !== state.pendingDeleteId);
+                        if (state.activeDocId === state.pendingDeleteId && state.docs.length > 0) {
+                            state.activeDocId = state.docs[0].id;
+                        }
+                        saveState();
+                        renderDocument();
+                        renderLibraryList();
+                        showToast('ドキュメントを削除しました');
+                    }
+                    closeDeleteConfirm();
+                });
+
+                // スクロール進捗＆先頭へ戻る
+                window.addEventListener('scroll', updateScrollProgress, { passive: true });
+                els.scrollTopBtn.addEventListener('click', () => {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
+            }
+
+            // 初期化実行
+            window.addEventListener('DOMContentLoaded', () => {
+                loadState();
+                bindEvents();
+                applyPreferences();
+                renderDocument();
+                lucide.createIcons();
+            });
+        })();
+    </script>
+</body>
+</html>
